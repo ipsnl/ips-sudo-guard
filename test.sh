@@ -58,12 +58,21 @@ inner() {
   ! sudoguard remove alice >/dev/null 2>&1 || fail "missed another rule"
   rm /etc/sudoers.d/other
   [ -z "$(ls /etc/sudoers.d | grep sudoguard)" ] || fail "leftover files"
+  # Fake curl: checks the URL and hands over the mounted binary.
+  mkdir /fake; printf '#!/bin/sh\ncase $2 in */sudoguard-linux-amd64) cp /usr/bin/sudoguard "$4";; *) exit 22;; esac\n' > /fake/curl
+  chmod 755 /fake /fake/curl
+  sudoguard allow plain >/dev/null
+  su plain -c 'PATH=/fake:$PATH sh' < /install.sh || fail "install.sh"
+  [ "$(stat -c '%U %a' /usr/local/bin/sudoguard)" = "root 755" ] && [ "$(sha256sum < /usr/bin/sudoguard)" = "$(sha256sum < /usr/local/bin/sudoguard)" ] || fail "installed file"
+  printf '#!/bin/sh\nexit 22\n' > /fake/curl; rm /usr/local/bin/sudoguard
+  ! PATH=/fake:$PATH sh < /install.sh || fail "failed download ignored"
+  [ ! -e /usr/local/bin/sudoguard ] || fail "installed a failed download"
   visudo -c >/dev/null || fail "sudoers invalid"
   echo PASS
 }
 pids=()
 for image in debian:12 debian:13 ubuntu:22.04 ubuntu:24.04 ubuntu:26.04 fedora:latest rockylinux:9; do
-  timeout 300 podman run --rm -v "$PWD/dist/sudoguard-linux-amd64:/usr/bin/sudoguard:ro,z" "docker.io/library/$image" \
+  timeout 300 podman run --rm -v "$PWD/dist/sudoguard-linux-amd64:/usr/bin/sudoguard:ro,z" -v "$PWD/install.sh:/install.sh:ro,z" "docker.io/library/$image" \
     bash -c "$(declare -f inner); inner" > >(sed "s/^/[$image] /") 2>&1 &
   pids+=($!)
 done

@@ -2,11 +2,17 @@
 
 Temporary passwordless sudo for users who already have full sudo access.
 
-    ./sudoguard allow alice -d 4   # 4 hours (default 1)
-    ./sudoguard decline alice      # ask for the password again
-    ./sudoguard status alice       # on or off, and the time left
-    ./sudoguard add alice          # give full sudo, with password
-    ./sudoguard remove alice       # take sudo away, passwordless access included
+Install or update (Linux amd64/arm64, macOS arm64):
+
+    curl -fsSL https://raw.githubusercontent.com/ipsnl/ips-sudo-guard/main/install.sh | sh
+
+Use:
+
+    sudoguard allow alice -d 4   # 4 hours (default 1)
+    sudoguard decline alice      # ask for the password again
+    sudoguard status alice       # on or off, and the time left
+    sudoguard add alice          # give full sudo, with password
+    sudoguard remove alice       # take sudo away, passwordless access included
 
 Asks for your sudo password when needed; running it with `sudo` works too.
 If sudo is not installed, `allow` and `add` offer to install it with apt-get or dnf (using `su` to become root).
