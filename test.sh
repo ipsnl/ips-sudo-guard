@@ -63,10 +63,10 @@ inner() {
   chmod 755 /fake /fake/curl
   sudoguard allow plain >/dev/null
   su plain -c 'PATH=/fake:$PATH sh' < /install.sh || fail "install.sh"
-  [ "$(stat -c '%U %a' /usr/local/bin/sudoguard)" = "root 755" ] && [ "$(sha256sum < /usr/bin/sudoguard)" = "$(sha256sum < /usr/local/bin/sudoguard)" ] || fail "installed file"
-  printf '#!/bin/sh\nexit 22\n' > /fake/curl; rm /usr/local/bin/sudoguard
+  [ "$(stat -c '%U %a' /usr/local/bin/sudog)" = "root 755" ] && [ "$(sha256sum < /usr/bin/sudoguard)" = "$(sha256sum < /usr/local/bin/sudog)" ] || fail "installed file"
+  printf '#!/bin/sh\nexit 22\n' > /fake/curl; rm /usr/local/bin/sudog
   ! PATH=/fake:$PATH sh < /install.sh || fail "failed download ignored"
-  [ ! -e /usr/local/bin/sudoguard ] || fail "installed a failed download"
+  [ ! -e /usr/local/bin/sudog ] || fail "installed a failed download"
   visudo -c >/dev/null || fail "sudoers invalid"
   echo PASS
 }

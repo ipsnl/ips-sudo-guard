@@ -8,11 +8,11 @@ Install or update (Linux amd64/arm64, macOS arm64):
 
 Use:
 
-    sudoguard allow alice -d 4   # 4 hours (default 1)
-    sudoguard decline alice      # ask for the password again
-    sudoguard status alice       # on or off, and the time left
-    sudoguard add alice          # give full sudo, with password
-    sudoguard remove alice       # take sudo away, passwordless access included
+    sudog allow alice -d 4   # 4 hours (default 1)
+    sudog decline alice      # ask for the password again
+    sudog status alice       # on or off, and the time left
+    sudog add alice          # give full sudo, with password
+    sudog remove alice       # take sudo away, passwordless access included
 
 Asks for your sudo password when needed; running it with `sudo` works too.
 If sudo is not installed, `allow` and `add` offer to install it with apt-get or dnf (using `su` to become root).

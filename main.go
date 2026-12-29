@@ -16,17 +16,17 @@ import (
 const stampFormat = "20060102150405Z" // sudoers NOTAFTER, always UTC
 
 const usage = `Usage:
-  sudoguard allow <user> [-d hours]   passwordless sudo, default 1 hour, max 8760
-  sudoguard decline <user>            require a password again
-  sudoguard status <user>             show whether it is on and the time left
-  sudoguard add <user>                give full sudo, with password
-  sudoguard remove <user>             take sudo away, including any passwordless access
+  sudog allow <user> [-d hours]   passwordless sudo, default 1 hour, max 8760
+  sudog decline <user>            require a password again
+  sudog status <user>             show whether it is on and the time left
+  sudog add <user>                give full sudo, with password
+  sudog remove <user>             take sudo away, including any passwordless access
 
 Runs sudo itself when needed.`
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "sudoguard:", err)
+		fmt.Fprintln(os.Stderr, "sudog:", err)
 		os.Exit(1)
 	}
 }
@@ -100,7 +100,7 @@ func run(args []string) error {
 	}
 	// The rule grants ALL, so only give it to someone who can already get a root shell.
 	if !hasFullSudo(name) {
-		return fmt.Errorf("%s does not have full sudo access. To give it: sudoguard add %s", name, name)
+		return fmt.Errorf("%s does not have full sudo access. To give it: sudog add %s", name, name)
 	}
 	until := time.Now().Add(time.Duration(hours) * time.Hour)
 	if err := install(path, fmt.Sprintf("# sudoguard: %q\n#%s ALL=(ALL:ALL) NOTAFTER=%s NOPASSWD: ALL\n",
