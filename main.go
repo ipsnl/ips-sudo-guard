@@ -6,8 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"runtime"
-	"slices"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -20,7 +19,7 @@ const usage = `Usage:
   sudog decline <user>            require a password again
   sudog status <user>             show whether it is on and the time left
   sudog add <user>                give full sudo, with password
-  sudog remove <user>             take sudo away, including any passwordless access
+  sudog remove <user>             undo add and allow
 
 Runs sudo itself when needed.`
 
@@ -73,7 +72,12 @@ func run(args []string) error {
 	}
 	uid := strings.TrimSpace(string(out))
 	// The uid keeps dots out of the filename (sudo skips such files); "zz-" sorts last, and the last match wins.
-	path := "/etc/sudoers.d/zz-sudoguard-" + uid
+	path := "/etc/sudoers.d/zz-sudog-nopass-" + uid
+	addPath := "/etc/sudoers.d/sudog-allow-" + uid
+	// Grants made by v0.3.1 and earlier use the old name.
+	if err := os.Rename("/etc/sudoers.d/zz-sudoguard-"+uid, path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
 
 	if cmd == "decline" {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
@@ -93,7 +97,11 @@ func run(args []string) error {
 		return status(path, name)
 	}
 	if cmd == "remove" {
-		return remove(path, name)
+		// Whoever runs this keeps their own access, so at least one admin is left.
+		if os.Getenv("SUDO_UID") == uid {
+			return fmt.Errorf("you cannot remove yourself; let another admin or root do it")
+		}
+		return remove(name, path, addPath)
 	}
 
 	if !hasSudo() {
@@ -102,14 +110,14 @@ func run(args []string) error {
 		}
 	}
 	if cmd == "add" {
-		return add(name)
+		return add(addPath, name)
 	}
 	// The rule grants ALL, so only give it to someone who can already get a root shell.
 	if !hasFullSudo(name) {
 		return fmt.Errorf("%s does not have full sudo access. To give it: sudog add %s", name, name)
 	}
 	until := time.Now().Add(time.Duration(hours) * time.Hour)
-	if err := install(path, fmt.Sprintf("# sudoguard: %q\n#%s ALL=(ALL:ALL) NOTAFTER=%s NOPASSWD: ALL\n",
+	if err := install(path, fmt.Sprintf("# sudog allow: %q\n#%s ALL=(ALL:ALL) NOTAFTER=%s NOPASSWD: ALL\n",
 		name, uid, until.UTC().Format(stampFormat))); err != nil {
 		return err
 	}
@@ -145,69 +153,35 @@ func hasFullSudo(name string) bool {
 	return exec.Command("/usr/bin/sudo", "-n", "-l", "-U", name, "/bin/sh").Run() == nil
 }
 
-// adminGroup returns the group that the system's default sudoers gives full sudo, and its members.
-func adminGroup() (group string, members []string, err error) {
-	if runtime.GOOS == "darwin" {
-		out, err := exec.Command("/usr/bin/dscl", ".", "-read", "/Groups/admin", "GroupMembership").Output()
-		return "admin", strings.Fields(strings.TrimPrefix(string(out), "GroupMembership:")), err
-	}
-	for _, group := range []string{"sudo", "wheel"} {
-		if out, err := exec.Command("/usr/bin/getent", "group", group).Output(); err == nil {
-			line := strings.TrimSpace(string(out))
-			return group, strings.Split(line[strings.LastIndex(line, ":")+1:], ","), nil
-		}
-	}
-	return "", nil, fmt.Errorf("no sudo or wheel group on this system")
-}
+var safeName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]*$`)
 
-// editGroup adds (-a) or deletes (-d) a member.
-func editGroup(op, name, group string) error {
-	cmd := exec.Command("/usr/bin/gpasswd", op, name, group)
-	if runtime.GOOS == "darwin" {
-		cmd = exec.Command("/usr/sbin/dseditgroup", "-o", "edit", op, name, "-t", "user", group)
+func add(path, name string) error {
+	// sudoers reads all-uppercase names as aliases, and ALL as everyone.
+	if !safeName.MatchString(name) || name == strings.ToUpper(name) {
+		return fmt.Errorf("cannot write the name %q to sudoers safely", name)
 	}
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("changing group %s failed: %w\n%s", group, err, out)
-	}
-	return nil
-}
-
-func add(name string) error {
-	group, _, err := adminGroup()
-	if err != nil {
-		return err
-	}
-	if err := editGroup("-a", name, group); err != nil {
+	// By name, not uid: a new user can get a deleted user's uid, and this rule never expires.
+	if err := install(path, fmt.Sprintf("# sudog add\n%s ALL=(ALL:ALL) ALL\n", name)); err != nil {
 		return err
 	}
 	if !hasFullSudo(name) {
-		return fmt.Errorf("%s is now in group %s, but sudoers does not give that group full sudo", name, group)
+		return fmt.Errorf("%s was written, but %s still has no full sudo; does /etc/sudoers include /etc/sudoers.d?", path, name)
 	}
-	fmt.Printf("%s has sudo (group %s); sessions already open need a new login\n", name, group)
+	fmt.Printf("%s has sudo, with password\n", name)
 	return nil
 }
 
-func remove(path, name string) error {
-	group, members, err := adminGroup()
-	if err != nil {
-		return err
-	}
-	isMember := slices.Contains(members, name)
-	if isMember && !slices.ContainsFunc(members, func(m string) bool { return m != name && m != "root" }) {
-		return fmt.Errorf("%s is the last member of group %s; add someone else first, or you could lock yourself out", name, group)
-	}
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	if isMember {
-		if err := editGroup("-d", name, group); err != nil {
+func remove(name string, paths ...string) error {
+	for _, path := range paths {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return err
 		}
 	}
 	if hasFullSudo(name) {
-		return fmt.Errorf("%s still has sudo through another sudoers rule; see: sudo -l -U %s", name, name)
+		return fmt.Errorf("%s still has sudo through a group (sudo, wheel, admin) or another rule, which sudog does not change.\n"+
+			"To find it: id %s; sudo -l -U %s", name, name, name)
 	}
-	fmt.Printf("%s has no full sudo access; sessions already open keep it until logout\n", name)
+	fmt.Printf("%s has no full sudo access\n", name)
 	return nil
 }
 
@@ -238,7 +212,7 @@ func installSudo() error {
 // install validates the rule before moving it into place, so sudo never sees a broken file.
 func install(path, rule string) error {
 	// sudo ignores files with a dot in the name, so the temp file is never active.
-	f, err := os.CreateTemp("/etc/sudoers.d", "sudoguard.*")
+	f, err := os.CreateTemp("/etc/sudoers.d", "sudog.*")
 	if err != nil {
 		return err
 	}
