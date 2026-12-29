@@ -40,6 +40,11 @@ inner() {
   sudoguard allow alice >/dev/null; sudoguard decline alice; sudoguard decline alice >/dev/null
   ! nopass || fail "passwordless after decline"
   sudo -n -l -U alice /bin/sh >/dev/null || fail "decline removed sudo"
+  # A password typed just before decline must not keep working afterwards.
+  # "exit" keeps bash from exec'ing the last sudo, which would change the session sudo caches for.
+  echo alice:secret | chpasswd 2>/dev/null; echo secret > /tmp/pw; chmod 644 /tmp/pw
+  su alice -c 'sudo -S -v < /tmp/pw && sudo -n true; exit $?' 2>/dev/null || fail "password not cached, so the next check proves nothing"
+  ! su alice -c 'sudo -S -v < /tmp/pw; sudoguard allow alice; sudoguard decline alice; sudo -n true; exit $?' >/dev/null 2>&1 || fail "cached password survives decline"
   for bad in "allow plain" "allow nobody-here" "allow alice -d 0" "allow alice -d 9999999" "allow alice extra" "decline ../x" "status nobody-here" "add nobody-here" "remove nobody-here" "bogus alice"; do
     ! sudoguard $bad >/dev/null 2>&1 || fail "accepted: $bad"
   done

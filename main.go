@@ -79,6 +79,12 @@ func run(args []string) error {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return err
 		}
+		// sudo remembers a typed password for minutes; without this, decline seems to do nothing.
+		if hasSudo() {
+			if out, err := exec.Command("/usr/bin/sudo", "-n", "-u", name, "--", "/usr/bin/sudo", "-K").CombinedOutput(); err != nil {
+				return fmt.Errorf("passwordless sudo is off for %s, but clearing the remembered password failed: %w\n%s", name, err, out)
+			}
+		}
 		fmt.Printf("sudoguard's passwordless sudo is off for %s\n", name)
 		return nil
 	}
