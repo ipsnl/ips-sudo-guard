@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs the latest sudoguard release as /usr/local/bin/sudog.
+# Installs the latest sudog release as /usr/local/bin/sudog.
 set -eu
 
 # Everything is in a function, so a half-downloaded script does nothing.
@@ -21,7 +21,7 @@ main() {
 
   tmp=$(mktemp)
   trap 'rm -f "$tmp"' EXIT
-  curl -fsSL "https://github.com/ipsnl/ips-sudo-guard/releases/latest/download/sudoguard-$target" -o "$tmp"
+  curl -fsSL "https://github.com/ipsnl/sudog/releases/latest/download/sudog-$target" -o "$tmp"
   $sudo mkdir -p /usr/local/bin
   $sudo install -m 755 "$tmp" /usr/local/bin/sudog
   echo "Installed /usr/local/bin/sudog. Try: sudog status $(id -un)"

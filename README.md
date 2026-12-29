@@ -1,10 +1,10 @@
-# sudoguard
+# sudog
 
 Temporary passwordless sudo for users who already have full sudo access.
 
 Install or update (Linux and macOS, amd64 and arm64):
 
-    curl -fsSL https://raw.githubusercontent.com/ipsnl/ips-sudo-guard/main/install.sh | sh
+    curl -fsSL https://raw.githubusercontent.com/ipsnl/sudog/main/install.sh | sh
 
 Use:
 

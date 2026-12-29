@@ -1,4 +1,4 @@
-// sudoguard manages sudo access and time-limited passwordless sudo.
+// sudog manages sudo access and time-limited passwordless sudo.
 package main
 
 import (
@@ -89,7 +89,7 @@ func run(args []string) error {
 				return fmt.Errorf("passwordless sudo is off for %s, but clearing the remembered password failed: %w\n%s", name, err, out)
 			}
 		}
-		fmt.Printf("sudoguard's passwordless sudo is off for %s\n", name)
+		fmt.Printf("sudog's passwordless sudo is off for %s\n", name)
 		return nil
 	}
 
@@ -128,7 +128,7 @@ func run(args []string) error {
 func status(path, name string) error {
 	rule, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		fmt.Printf("sudoguard's passwordless sudo is off for %s\n", name)
+		fmt.Printf("sudog's passwordless sudo is off for %s\n", name)
 		return nil
 	}
 	if err != nil {
@@ -142,9 +142,9 @@ func status(path, name string) error {
 	}
 	when := until.Local().Format("2006-01-02 15:04:05 MST")
 	if left := time.Until(until); left > 0 {
-		fmt.Printf("sudoguard's passwordless sudo is on for %s until %s (%s left)\n", name, when, left.Round(time.Second))
+		fmt.Printf("sudog's passwordless sudo is on for %s until %s (%s left)\n", name, when, left.Round(time.Second))
 	} else {
-		fmt.Printf("sudoguard's passwordless sudo is off for %s (expired %s)\n", name, when)
+		fmt.Printf("sudog's passwordless sudo is off for %s (expired %s)\n", name, when)
 	}
 	return nil
 }
