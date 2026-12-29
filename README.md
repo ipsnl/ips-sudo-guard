@@ -8,7 +8,7 @@ Install or update (Linux and macOS, amd64 and arm64):
 
 Use:
 
-    sudog allow alice -d 4   # 4 hours (default 1)
+    sudog allow alice -d 4   # 4 hours (default 24)
     sudog decline alice      # ask for the password again
     sudog status alice       # on or off, and the time left
     sudog add alice          # give full sudo, with password

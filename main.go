@@ -15,7 +15,7 @@ import (
 const stampFormat = "20060102150405Z" // sudoers NOTAFTER, always UTC
 
 const usage = `Usage:
-  sudog allow <user> [-d hours]   passwordless sudo, default 1 hour, max 8760
+  sudog allow <user> [-d hours]   passwordless sudo, default 24 hours, max 8760
   sudog decline <user>            require a password again
   sudog status <user>             show whether it is on and the time left
   sudog add <user>                give full sudo, with password
@@ -37,10 +37,10 @@ func run(args []string) error {
 	cmd, name := args[0], args[1]
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 	fs.Usage = func() { fmt.Fprintln(os.Stderr, usage) }
-	hours := 1
+	hours := 24
 	switch cmd {
 	case "allow":
-		fs.IntVar(&hours, "d", 1, "duration in hours")
+		fs.IntVar(&hours, "d", 24, "duration in hours")
 	case "decline", "status", "add", "remove":
 	default:
 		return fmt.Errorf("unknown command %q\n%s", cmd, usage)

@@ -35,7 +35,7 @@ inner() {
   [ "$(stat -c %a $file)" = 440 ] || fail mode
   want=$(date -u -d '+4 hours' +%Y%m%d%H); grep -q "NOTAFTER=$want" $file || fail "expiry $(cat $file)"
   sudog allow alice
-  want=$(date -u -d '+1 hour' +%Y%m%d%H); grep -q "NOTAFTER=$want" $file || fail "default expiry"
+  want=$(date -u -d '+24 hours' +%Y%m%d%H); grep -q "NOTAFTER=$want" $file || fail "default expiry"
   sed -i 's/NOTAFTER=[0-9]*Z/NOTAFTER=20200101000000Z/' $file
   ! nopass || fail "still passwordless after expiry"
   [[ $(sudog status alice) == *"is off for alice (expired 2020-01-01"* ]] || fail "status after expiry"
