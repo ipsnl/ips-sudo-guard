@@ -1,4 +1,4 @@
-// sudoguard toggles time-limited passwordless sudo for users who already have sudo.
+// sudoguard manages sudo access and time-limited passwordless sudo.
 package main
 
 import (
@@ -6,13 +6,23 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
+	"slices"
 	"strings"
+	"syscall"
 	"time"
 )
 
+const stampFormat = "20060102150405Z" // sudoers NOTAFTER, always UTC
+
 const usage = `Usage:
-  sudo sudoguard allow <user> [-d hours]   passwordless sudo, default 1 hour, max 8760
-  sudo sudoguard decline <user>            require a password again`
+  sudoguard allow <user> [-d hours]   passwordless sudo, default 1 hour, max 8760
+  sudoguard decline <user>            require a password again
+  sudoguard status <user>             show whether it is on and the time left
+  sudoguard add <user>                give full sudo, with password
+  sudoguard remove <user>             take sudo away, including any passwordless access
+
+Runs sudo itself when needed.`
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -32,7 +42,7 @@ func run(args []string) error {
 	switch cmd {
 	case "allow":
 		fs.IntVar(&hours, "d", 1, "duration in hours")
-	case "decline":
+	case "decline", "status", "add", "remove":
 	default:
 		return fmt.Errorf("unknown command %q\n%s", cmd, usage)
 	}
@@ -44,7 +54,16 @@ func run(args []string) error {
 		return fmt.Errorf("-d must be between 1 and 8760 hours")
 	}
 	if os.Geteuid() != 0 {
-		return fmt.Errorf("must be run as root (use sudo)")
+		self, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		if !hasSudo() {
+			fmt.Fprintln(os.Stderr, "sudo is not installed; using su, which asks for the root password")
+			return syscall.Exec("/bin/su", append([]string{"su", "-c", `exec "$0" "$@"`, "--", "root", self}, args...), os.Environ())
+		}
+		// Replaces this process, so sudo owns the terminal for its password prompt.
+		return syscall.Exec("/usr/bin/sudo", append([]string{"sudo", "-u", "root", "--", self}, args...), os.Environ())
 	}
 
 	// id(1) also finds LDAP/SSSD users, which os/user misses in a static Linux binary.
@@ -64,16 +83,149 @@ func run(args []string) error {
 		return nil
 	}
 
+	if cmd == "status" {
+		return status(path, name)
+	}
+	if cmd == "remove" {
+		return remove(path, name)
+	}
+
+	if !hasSudo() {
+		if err := installSudo(); err != nil {
+			return err
+		}
+	}
+	if cmd == "add" {
+		return add(name)
+	}
 	// The rule grants ALL, so only give it to someone who can already get a root shell.
-	if err := exec.Command("/usr/bin/sudo", "-n", "-l", "-U", name, "/bin/sh").Run(); err != nil {
-		return fmt.Errorf("%s does not have full sudo access; sudoguard only toggles the password", name)
+	if !hasFullSudo(name) {
+		return fmt.Errorf("%s does not have full sudo access. To give it: sudoguard add %s", name, name)
 	}
 	until := time.Now().Add(time.Duration(hours) * time.Hour)
 	if err := install(path, fmt.Sprintf("# sudoguard: %q\n#%s ALL=(ALL:ALL) NOTAFTER=%s NOPASSWD: ALL\n",
-		name, uid, until.UTC().Format("20060102150405Z"))); err != nil {
+		name, uid, until.UTC().Format(stampFormat))); err != nil {
 		return err
 	}
 	fmt.Printf("%s has passwordless sudo until %s\n", name, until.Format("2006-01-02 15:04:05 MST"))
+	return nil
+}
+
+func status(path, name string) error {
+	rule, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		fmt.Printf("sudoguard's passwordless sudo is off for %s\n", name)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, rest, _ := strings.Cut(string(rule), "NOTAFTER=")
+	stamp, _, _ := strings.Cut(rest, " ")
+	until, err := time.Parse(stampFormat, stamp)
+	if err != nil {
+		return fmt.Errorf("cannot read the expiry in %s: %w", path, err)
+	}
+	when := until.Local().Format("2006-01-02 15:04:05 MST")
+	if left := time.Until(until); left > 0 {
+		fmt.Printf("sudoguard's passwordless sudo is on for %s until %s (%s left)\n", name, when, left.Round(time.Second))
+	} else {
+		fmt.Printf("sudoguard's passwordless sudo is off for %s (expired %s)\n", name, when)
+	}
+	return nil
+}
+
+func hasFullSudo(name string) bool {
+	return exec.Command("/usr/bin/sudo", "-n", "-l", "-U", name, "/bin/sh").Run() == nil
+}
+
+// adminGroup returns the group that the system's default sudoers gives full sudo, and its members.
+func adminGroup() (group string, members []string, err error) {
+	if runtime.GOOS == "darwin" {
+		out, err := exec.Command("/usr/bin/dscl", ".", "-read", "/Groups/admin", "GroupMembership").Output()
+		return "admin", strings.Fields(strings.TrimPrefix(string(out), "GroupMembership:")), err
+	}
+	for _, group := range []string{"sudo", "wheel"} {
+		if out, err := exec.Command("/usr/bin/getent", "group", group).Output(); err == nil {
+			line := strings.TrimSpace(string(out))
+			return group, strings.Split(line[strings.LastIndex(line, ":")+1:], ","), nil
+		}
+	}
+	return "", nil, fmt.Errorf("no sudo or wheel group on this system")
+}
+
+// editGroup adds (-a) or deletes (-d) a member.
+func editGroup(op, name, group string) error {
+	cmd := exec.Command("/usr/bin/gpasswd", op, name, group)
+	if runtime.GOOS == "darwin" {
+		cmd = exec.Command("/usr/sbin/dseditgroup", "-o", "edit", op, name, "-t", "user", group)
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("changing group %s failed: %w\n%s", group, err, out)
+	}
+	return nil
+}
+
+func add(name string) error {
+	group, _, err := adminGroup()
+	if err != nil {
+		return err
+	}
+	if err := editGroup("-a", name, group); err != nil {
+		return err
+	}
+	if !hasFullSudo(name) {
+		return fmt.Errorf("%s is now in group %s, but sudoers does not give that group full sudo", name, group)
+	}
+	fmt.Printf("%s has sudo (group %s); sessions already open need a new login\n", name, group)
+	return nil
+}
+
+func remove(path, name string) error {
+	group, members, err := adminGroup()
+	if err != nil {
+		return err
+	}
+	isMember := slices.Contains(members, name)
+	if isMember && !slices.ContainsFunc(members, func(m string) bool { return m != name && m != "root" }) {
+		return fmt.Errorf("%s is the last member of group %s; add someone else first, or you could lock yourself out", name, group)
+	}
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if isMember {
+		if err := editGroup("-d", name, group); err != nil {
+			return err
+		}
+	}
+	if hasFullSudo(name) {
+		return fmt.Errorf("%s still has sudo through another sudoers rule; see: sudo -l -U %s", name, name)
+	}
+	fmt.Printf("%s has no full sudo access; sessions already open keep it until logout\n", name)
+	return nil
+}
+
+func hasSudo() bool {
+	_, err := os.Stat("/usr/bin/sudo")
+	return err == nil
+}
+
+func installSudo() error {
+	script := "dnf install -y sudo"
+	if _, err := exec.LookPath("apt-get"); err == nil {
+		script = "apt-get update && apt-get install -y sudo"
+	}
+	fmt.Printf("sudo is not installed. Run %q now? [y/N] ", script)
+	var answer string
+	fmt.Scanln(&answer)
+	if !strings.EqualFold(answer, "y") && !strings.EqualFold(answer, "yes") {
+		return fmt.Errorf("sudo is not installed; nothing was changed")
+	}
+	cmd := exec.Command("/bin/sh", "-c", script)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("installing sudo failed: %w", err)
+	}
 	return nil
 }
 

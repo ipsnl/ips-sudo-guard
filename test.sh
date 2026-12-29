@@ -4,9 +4,18 @@ cd "$(dirname "$0")" || exit 1
 inner() {
   set -e
   fail() { echo "FAIL: $*"; exit 1; }
-  { if command -v apt-get; then apt-get update && apt-get install -y sudo; else dnf install -y sudo util-linux; fi; } >/dev/null 2>&1
+  command -v su >/dev/null || dnf install -y util-linux >/dev/null 2>&1
   group=$(getent group sudo >/dev/null && echo sudo || echo wheel)
-  useradd -m alice; useradd -m plain; usermod -aG $group alice
+  useradd -m alice; useradd -m plain
+  if [ ! -e /usr/bin/sudo ]; then
+    ! sudoguard allow alice </dev/null >/dev/null 2>&1 || fail "no answer accepted"
+    [ ! -e /usr/bin/sudo ] || fail "installed sudo without a yes"
+    ! out=$(echo y | sudoguard allow alice 2>&1) || fail "granted to a user outside $group"
+    [[ -e /usr/bin/sudo && $out == *"does not have full sudo"* ]] || fail "install: $out"
+    echo "installed sudo"
+  fi
+  gpasswd -d ubuntu $group >/dev/null 2>&1 || true # Ubuntu images ship a second admin
+  usermod -aG $group alice
   file=/etc/sudoers.d/zz-sudoguard-$(id -u alice)
   nopass() { su alice -c 'sudo -k; sudo -n true' 2>/dev/null; }
   ! nopass || fail "passwordless before allow"
@@ -15,7 +24,10 @@ inner() {
     [[ $out == *update-alternatives* && -z $(ls /etc/sudoers.d | grep sudoguard) ]] || fail "sudo-rs: $out"
     update-alternatives --set sudo /usr/bin/sudo.ws >/dev/null
   fi
+  [[ $(sudoguard status alice) == *"is off for alice" ]] || fail "status before allow"
   sudoguard allow alice -d 4
+  sudoguard status alice
+  [[ $(su alice -c 'sudoguard status alice') =~ "is on for alice until ".*\((4h0m0s|3h59m5[0-9]s)\ left\) ]] || fail "status when on"
   nopass || fail "not passwordless after allow"
   [ "$(stat -c %a $file)" = 440 ] || fail mode
   want=$(date -u -d '+4 hours' +%Y%m%d%H); grep -q "NOTAFTER=$want" $file || fail "expiry $(cat $file)"
@@ -23,14 +35,28 @@ inner() {
   want=$(date -u -d '+1 hour' +%Y%m%d%H); grep -q "NOTAFTER=$want" $file || fail "default expiry"
   sed -i 's/NOTAFTER=[0-9]*Z/NOTAFTER=20200101000000Z/' $file
   ! nopass || fail "still passwordless after expiry"
+  [[ $(sudoguard status alice) == *"is off for alice (expired 2020-01-01"* ]] || fail "status after expiry"
   sudo -n -l -U alice /bin/sh >/dev/null || fail "expiry removed sudo"
   sudoguard allow alice >/dev/null; sudoguard decline alice; sudoguard decline alice >/dev/null
   ! nopass || fail "passwordless after decline"
   sudo -n -l -U alice /bin/sh >/dev/null || fail "decline removed sudo"
-  for bad in "allow plain" "allow nobody-here" "allow alice -d 0" "allow alice -d 9999999" "allow alice extra" "decline ../x" "bogus alice"; do
+  for bad in "allow plain" "allow nobody-here" "allow alice -d 0" "allow alice -d 9999999" "allow alice extra" "decline ../x" "status nobody-here" "add nobody-here" "remove nobody-here" "bogus alice"; do
     ! sudoguard $bad >/dev/null 2>&1 || fail "accepted: $bad"
   done
-  ! su alice -c 'sudoguard allow alice' 2>/dev/null || fail "ran without root"
+  ! su alice -c 'sudoguard allow alice' 2>/dev/null || fail "ran without a password"
+  sudoguard allow alice >/dev/null; su alice -c 'sudoguard decline alice' >/dev/null || fail "did not run sudo itself"
+  full() { sudo -n -l -U $1 /bin/sh >/dev/null 2>&1; }
+  ! out=$(sudoguard remove alice 2>&1) || fail "removed the last admin"
+  [[ $out == *"last member"* ]] && full alice || fail "last admin: $out"
+  sudoguard add plain; sudoguard add plain >/dev/null || fail "second add"
+  full plain || fail "no sudo after add"
+  ! su plain -c 'sudo -k; sudo -n true' 2>/dev/null || fail "add gave passwordless sudo"
+  sudoguard allow alice >/dev/null; sudoguard remove alice; sudoguard remove alice >/dev/null || fail "second remove"
+  ! full alice || fail "sudo after remove"
+  full plain || fail "remove hit the wrong user"
+  echo 'alice ALL=(ALL) ALL' > /etc/sudoers.d/other
+  ! sudoguard remove alice >/dev/null 2>&1 || fail "missed another rule"
+  rm /etc/sudoers.d/other
   [ -z "$(ls /etc/sudoers.d | grep sudoguard)" ] || fail "leftover files"
   visudo -c >/dev/null || fail "sudoers invalid"
   echo PASS
